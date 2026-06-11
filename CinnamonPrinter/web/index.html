@@ -1,0 +1,191 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Cinnamon Printer">
+  <title>Cinnamon Printer</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      background: #f0f0f0;
+      min-height: 100vh;
+      padding: 16px;
+    }
+    .card {
+      background: #fff;
+      border-radius: 14px;
+      padding: 22px;
+      max-width: 480px;
+      margin: 0 auto;
+      box-shadow: 0 2px 12px rgba(0,0,0,.1);
+    }
+    h1 { font-size: 22px; font-weight: 700; color: #1F1354; margin-bottom: 4px; }
+    .sub { font-size: 13px; color: #999; margin-bottom: 22px; }
+    label { display: block; font-size: 12px; font-weight: 600; color: #555; margin-bottom: 5px; text-transform: uppercase; letter-spacing: .5px; }
+    input[type="text"] {
+      width: 100%; padding: 11px 13px;
+      border: 1.5px solid #ddd; border-radius: 8px;
+      font-size: 16px; color: #222;
+      margin-bottom: 18px; outline: none;
+      transition: border-color .15s;
+    }
+    input[type="text"]:focus { border-color: #1F1354; }
+    .pick-area {
+      border: 2px dashed #ccc; border-radius: 10px;
+      padding: 28px 16px; text-align: center;
+      cursor: pointer; margin-bottom: 16px;
+      background: #fafafa; transition: border-color .15s, background .15s;
+      -webkit-tap-highlight-color: transparent;
+    }
+    .pick-area:active { border-color: #1F1354; background: #f3f0ff; }
+    .pick-area input { display: none; }
+    .pick-icon { font-size: 38px; line-height: 1; margin-bottom: 8px; }
+    .pick-hint { color: #aaa; font-size: 14px; }
+    #preview-wrap { display: none; margin-bottom: 16px; }
+    #preview { width: 100%; border-radius: 8px; display: block; background: #eee; }
+    #dims { font-size: 11px; color: #aaa; text-align: center; margin-top: 5px; }
+    .btn {
+      display: block; width: 100%; padding: 15px;
+      background: #1F1354; color: #fff;
+      border: none; border-radius: 10px;
+      font-size: 16px; font-weight: 600;
+      cursor: pointer; margin-bottom: 12px;
+      -webkit-tap-highlight-color: transparent;
+      transition: background .15s;
+    }
+    .btn:active:not(:disabled) { background: #3a2a8a; }
+    .btn:disabled { background: #bbb; cursor: not-allowed; }
+    .spinner-wrap { display: none; justify-content: center; margin-bottom: 8px; }
+    .spinner {
+      width: 22px; height: 22px;
+      border: 2.5px solid #ddd;
+      border-top-color: #1F1354;
+      border-radius: 50%;
+      animation: spin .7s linear infinite;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    #status { text-align: center; font-size: 14px; color: #555; min-height: 18px; }
+    #status.ok { color: #27ae60; }
+    #status.err { color: #c0392b; }
+    .add-hint {
+      margin-top: 20px; padding-top: 16px;
+      border-top: 1px solid #f0f0f0;
+      font-size: 12px; color: #bbb; text-align: center; line-height: 1.5;
+    }
+  </style>
+</head>
+<body>
+<div class="card">
+  <h1>Cinnamon Printer</h1>
+  <p class="sub">Send an image to your thermal printer</p>
+
+  <label for="slug">Printer name</label>
+  <input type="text" id="slug" value="printer-be36" placeholder="e.g. printer-be36" autocomplete="off" spellcheck="false">
+
+  <label>Image</label>
+  <div class="pick-area" id="pick-area">
+    <input type="file" id="file-input" accept="image/*" capture="environment">
+    <div class="pick-icon">🖼️</div>
+    <div class="pick-hint">Tap to pick or take a photo</div>
+  </div>
+
+  <div id="preview-wrap">
+    <img id="preview" alt="Preview">
+    <div id="dims"></div>
+  </div>
+
+  <button class="btn" id="btn-print" disabled>Send to Printer</button>
+  <div class="spinner-wrap" id="spinner-wrap"><div class="spinner"></div></div>
+  <div id="status"></div>
+
+  <p class="add-hint">Tip: tap Share → Add to Home Screen to use this as an app</p>
+</div>
+
+<canvas id="canvas" style="display:none"></canvas>
+
+<script>
+  const PRINT_W = 384;
+  const PRINT_MAX_H = 768;
+  const BASE = 'https://cinnamon.umbraco.com/api/print/';
+  const PROXY = 'https://corsproxy.io/?' + BASE;
+
+  const pickArea = document.getElementById('pick-area');
+  const fileInput = document.getElementById('file-input');
+  const preview = document.getElementById('preview');
+  const previewWrap = document.getElementById('preview-wrap');
+  const dims = document.getElementById('dims');
+  const btnPrint = document.getElementById('btn-print');
+  const spinnerWrap = document.getElementById('spinner-wrap');
+  const statusEl = document.getElementById('status');
+  const canvas = document.getElementById('canvas');
+  const ctx = canvas.getContext('2d');
+
+  pickArea.addEventListener('click', () => fileInput.click());
+
+  fileInput.addEventListener('change', e => {
+    const file = e.target.files[0];
+    if (!file) return;
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      const scale = PRINT_W / img.width;
+      const h = Math.min(Math.round(img.height * scale), PRINT_MAX_H);
+      canvas.width = PRINT_W;
+      canvas.height = h;
+      ctx.drawImage(img, 0, 0, PRINT_W, h);
+      preview.src = canvas.toDataURL('image/png');
+      previewWrap.style.display = 'block';
+      dims.textContent = PRINT_W + ' × ' + h + ' px  (printer size)';
+      btnPrint.disabled = false;
+      setStatus('');
+      URL.revokeObjectURL(url);
+    };
+    img.src = url;
+  });
+
+  btnPrint.addEventListener('click', async () => {
+    const slug = document.getElementById('slug').value.trim();
+    if (!slug) { setStatus('Enter a printer name', 'err'); return; }
+    if (canvas.width === 0) { setStatus('Pick an image first', 'err'); return; }
+
+    btnPrint.disabled = true;
+    spinnerWrap.style.display = 'flex';
+    setStatus('Sending…');
+
+    try {
+      const blob = await new Promise(res => canvas.toBlob(res, 'image/png'));
+      const text = await send(slug, blob);
+      setStatus('Sent! ' + text, 'ok');
+    } catch (e) {
+      setStatus('Failed: ' + e.message, 'err');
+    } finally {
+      spinnerWrap.style.display = 'none';
+      btnPrint.disabled = false;
+    }
+  });
+
+  async function send(slug, blob) {
+    const opts = { method: 'POST', headers: { 'Content-Type': 'image/png' }, body: blob };
+    let res;
+    try {
+      res = await fetch(BASE + slug, opts);
+    } catch (_) {
+      // CORS blocked — retry via proxy
+      res = await fetch(PROXY + slug, opts);
+    }
+    const text = await res.text();
+    if (!res.ok) throw new Error(res.status + ': ' + text);
+    return text;
+  }
+
+  function setStatus(msg, cls) {
+    statusEl.textContent = msg;
+    statusEl.className = cls || '';
+  }
+</script>
+</body>
+</html>

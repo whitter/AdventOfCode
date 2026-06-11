@@ -1,0 +1,26 @@
+name: Deploy Printer Web App
+
+on:
+  push:
+    branches: [ "claude/remote-print-canvas-hack-v7r9r8" ]
+    paths:
+      - 'CinnamonPrinter/web/**'
+      - '.github/workflows/deploy-printer-web.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Deploy to GitHub Pages
+        uses: peaceiris/actions-gh-pages@v3
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          publish_dir: CinnamonPrinter/web
+          destination_dir: printer
+          commit_message: "Deploy Cinnamon Printer web app"
